@@ -114,6 +114,24 @@ app.use((_req, res) => {
   res.sendFile(path.resolve("dist/index.html"));
 });
 
+app.use((err, _req, res, _next) => {
+  console.error(err);
+
+  if (err?.code === "ER_ACCESS_DENIED_ERROR") {
+    return res.status(500).json({ error: "MySQL access denied. Check DB_USER and DB_PASSWORD in .env." });
+  }
+
+  if (err?.code === "ER_BAD_DB_ERROR") {
+    return res.status(500).json({ error: "MySQL database not found. Run database/schema.sql or update DB_NAME." });
+  }
+
+  if (err?.code === "ECONNREFUSED") {
+    return res.status(500).json({ error: "MySQL is not running or DB_HOST/DB_PORT is incorrect." });
+  }
+
+  return res.status(500).json({ error: "Server error. Check the API terminal logs." });
+});
+
 app.listen(config.port, () => {
   console.log(`Lead dashboard API running on http://127.0.0.1:${config.port}`);
 });
