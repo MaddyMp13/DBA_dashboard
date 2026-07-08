@@ -1,0 +1,119 @@
+import fs from "node:fs";
+import path from "node:path";
+import express from "express";
+import cors from "cors";
+import multer from "multer";
+import { config } from "./config.js";
+import { login, requireAuth } from "./auth.js";
+import { pool } from "./db.js";
+import { columnLabels, filterColumns, leadColumns } from "./columns.js";
+import { buildSort, buildWhere } from "./queryBuilder.js";
+import { importExcel } from "./importer.js";
+
+const app = express();
+const uploadDir = path.resolve("uploads");
+fs.mkdirSync(uploadDir, { recursive: true });
+
+const upload = multer({
+  dest: uploadDir,
+  limits: { fileSize: 100 * 1024 * 1024 },
+});
+
+app.use(cors({ origin: config.clientOrigin, credentials: true }));
+app.use(express.json({ limit: "1mb" }));
+
+app.get("/api/health", async (_req, res) => {
+  const [rows] = await pool.query("SELECT 1 AS ok");
+  res.json({ ok: rows[0].ok === 1 });
+});
+
+app.post("/api/auth/login", login);
+
+app.get("/api/meta", requireAuth, (_req, res) => {
+  res.json({ columns: leadColumns, labels: columnLabels, filterColumns });
+});
+
+app.post("/api/leads/search", requireAuth, async (req, res) => {
+  const { filters = {}, page = 1, pageSize = 50, sortBy = "date", sortDir = "desc" } = req.body || {};
+  const limit = Math.min(Math.max(Number(pageSize) || 50, 10), 200);
+  const offset = (Math.max(Number(page) || 1, 1) - 1) * limit;
+  const where = buildWhere(filters);
+  const sort = buildSort(sortBy, sortDir);
+
+  const [countRows] = await pool.query(`SELECT COUNT(*) AS total FROM leads ${where.sql}`, where.values);
+  const [rows] = await pool.query(
+    `SELECT id, ${leadColumns.join(",")} FROM leads ${where.sql} ${sort} LIMIT ? OFFSET ?`,
+    [...where.values, limit, offset]
+  );
+
+  res.json({ rows, total: countRows[0].total, page: Number(page), pageSize: limit });
+});
+
+app.get("/api/leads/options/:column", requireAuth, async (req, res) => {
+  const column = req.params.column;
+  if (!filterColumns.includes(column)) return res.status(400).json({ error: "Unsupported filter column." });
+
+  const search = String(req.query.search || "").trim();
+  const values = [];
+  let where = `${column} IS NOT NULL AND ${column} <> ''`;
+  if (search) {
+    where += ` AND ${column} LIKE ?`;
+    values.push(`%${search}%`);
+  }
+
+  const [rows] = await pool.query(
+    `SELECT ${column} AS value, COUNT(*) AS count
+     FROM leads
+     WHERE ${where}
+     GROUP BY ${column}
+     ORDER BY count DESC, ${column} ASC
+     LIMIT 75`,
+    values
+  );
+
+  res.json({ options: rows });
+});
+
+app.post("/api/leads/export", requireAuth, async (req, res) => {
+  const { filters = {}, sortBy = "date", sortDir = "desc" } = req.body || {};
+  const where = buildWhere(filters);
+  const sort = buildSort(sortBy, sortDir);
+
+  res.setHeader("Content-Type", "text/csv; charset=utf-8");
+  res.setHeader("Content-Disposition", `attachment; filename="filtered-leads-${Date.now()}.csv"`);
+  res.write(`${["id", ...leadColumns].join(",")}\n`);
+
+  const [rows] = await pool.query(`SELECT id, ${leadColumns.join(",")} FROM leads ${where.sql} ${sort}`, where.values);
+  for (const row of rows) {
+    const line = ["id", ...leadColumns]
+      .map((column) => {
+        const value = row[column] ?? "";
+        return `"${String(value).replace(/"/g, '""')}"`;
+      })
+      .join(",");
+    res.write(`${line}\n`);
+  }
+
+  res.end();
+});
+
+app.post("/api/leads/import", requireAuth, upload.single("file"), async (req, res) => {
+  if (!req.file) return res.status(400).json({ error: "Excel file is required." });
+
+  try {
+    const result = await importExcel(req.file);
+    res.json(result);
+  } finally {
+    fs.rm(req.file.path, { force: true }, () => { });
+  }
+});
+
+app.use(express.static("dist"));
+
+app.use((_req, res) => {
+  res.sendFile(path.resolve("dist/index.html"));
+});
+
+app.listen(config.port, () => {
+  console.log(`Lead dashboard API running on http://127.0.0.1:${config.port}`);
+});

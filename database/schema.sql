@@ -1,0 +1,76 @@
+CREATE DATABASE IF NOT EXISTS lead_dashboard CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+USE lead_dashboard;
+
+CREATE TABLE IF NOT EXISTS users (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  username VARCHAR(120) NOT NULL UNIQUE,
+  password_hash VARCHAR(255) NOT NULL,
+  role ENUM('admin','user') NOT NULL DEFAULT 'user',
+  active TINYINT(1) NOT NULL DEFAULT 1,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS leads (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  date DATE NULL,
+  campaign_name VARCHAR(255) NULL,
+  agent_name VARCHAR(255) NULL,
+  calling_agent_name VARCHAR(255) NULL,
+  comment TEXT NULL,
+  dispo VARCHAR(255) NULL,
+  notes TEXT NULL,
+  email_status VARCHAR(255) NULL,
+  tenure VARCHAR(255) NULL,
+  first_name VARCHAR(255) NULL,
+  last_name VARCHAR(255) NULL,
+  business_email VARCHAR(320) NULL,
+  prospect_linkedin_link TEXT NULL,
+  job_title VARCHAR(255) NULL,
+  job_level VARCHAR(255) NULL,
+  job_function VARCHAR(255) NULL,
+  company_name VARCHAR(255) NULL,
+  company_website TEXT NULL,
+  sub_industry VARCHAR(255) NULL,
+  industry VARCHAR(255) NULL,
+  company_size VARCHAR(255) NULL,
+  see_all_company_size VARCHAR(255) NULL,
+  industry_link TEXT NULL,
+  address TEXT NULL,
+  city VARCHAR(255) NULL,
+  state VARCHAR(255) NULL,
+  zip_code VARCHAR(50) NULL,
+  address_link TEXT NULL,
+  country VARCHAR(255) NULL,
+  phone_number VARCHAR(80) NULL,
+  phone_number_link TEXT NULL,
+  revenue VARCHAR(255) NULL,
+  revenue_link TEXT NULL,
+  sic_code VARCHAR(80) NULL,
+  naics_code VARCHAR(80) NULL,
+  sic_naics_code_link TEXT NULL,
+  audited_date DATE NULL,
+  qa_name VARCHAR(255) NULL,
+  qa_status VARCHAR(255) NULL,
+  primary_reason VARCHAR(255) NULL,
+  description TEXT NULL,
+  bounce_email_status VARCHAR(255) NULL,
+  source_file_name VARCHAR(255) NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_business_email (business_email),
+  UNIQUE KEY uq_phone_number (phone_number),
+  KEY idx_date (date),
+  KEY idx_campaign (campaign_name),
+  KEY idx_agent (agent_name),
+  KEY idx_dispo (dispo),
+  KEY idx_email_status (email_status),
+  KEY idx_company_name (company_name),
+  KEY idx_industry (industry),
+  KEY idx_city_state_country (city, state, country),
+  KEY idx_qa_status (qa_status),
+  KEY idx_source_file_name (source_file_name)
+);
+
+-- Create your first login. Replace the password hash after running:
+-- node scripts/hash-password.js YourStrongPassword
+-- INSERT INTO users (username, password_hash, role) VALUES ('admin', 'PASTE_HASH_HERE', 'admin');
