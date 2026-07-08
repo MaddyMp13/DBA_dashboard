@@ -2,11 +2,17 @@ import React, { useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   ArrowDownUp,
+  BarChart3,
+  CalendarDays,
+  Database,
   Download,
   Filter,
+  Layers3,
   LogOut,
   RefreshCw,
   Search,
+  ShieldCheck,
+  SlidersHorizontal,
   Upload,
   X,
 } from "lucide-react";
@@ -84,10 +90,25 @@ function Login({ onLogin }) {
 
   return (
     <main className="login-page">
+      <section className="login-hero">
+        <div className="brand-mark">
+          <BarChart3 size={30} />
+        </div>
+        <p className="eyebrow">Lead Analytics</p>
+        <h1>DBA Dashboard</h1>
+        <p className="login-copy">
+          Search, filter, import, and export large MySQL lead datasets from one secure internal workspace.
+        </p>
+        <div className="login-metrics">
+          <span>MySQL backed</span>
+          <span>Server-side filters</span>
+          <span>CSV exports</span>
+        </div>
+      </section>
       <form className="login-panel" onSubmit={submit}>
         <div>
-          <p className="eyebrow">Internal CRM</p>
-          <h1>Lead Dashboard</h1>
+          <p className="eyebrow">Secure Access</p>
+          <h2>Sign in to continue</h2>
         </div>
         <label>
           Username
@@ -209,9 +230,14 @@ function UploadPanel({ token, onImported }) {
 
   return (
     <section className="upload-panel">
-      <div>
-        <h2>Excel Upload</h2>
-        <p>Import `.xlsx` or `.csv` leads into MySQL.</p>
+      <div className="section-heading">
+        <div className="section-icon">
+          <Upload size={18} />
+        </div>
+        <div>
+          <h2>Lead Import</h2>
+          <p>Upload `.xlsx` or `.csv` files directly into MySQL.</p>
+        </div>
       </div>
       <div className="upload-controls">
         <input type="file" accept=".xlsx,.csv" onChange={(event) => setFile(event.target.files?.[0] || null)} />
@@ -322,11 +348,20 @@ function Dashboard({ session, onLogout }) {
   return (
     <main className="app-shell">
       <header className="topbar">
-        <div>
-          <p className="eyebrow">MySQL Lead Operations</p>
-          <h1>Lead Dashboard</h1>
+        <div className="brand-row">
+          <div className="brand-mark compact">
+            <Database size={24} />
+          </div>
+          <div>
+            <p className="eyebrow">MySQL Lead Operations</p>
+            <h1>DBA Dashboard</h1>
+          </div>
         </div>
         <div className="topbar-actions">
+          <div className="user-pill">
+            <ShieldCheck size={16} />
+            {session.user?.username || "User"}
+          </div>
           <button type="button" className="secondary-button" onClick={exportCsv}>
             <Download size={16} />
             Export CSV
@@ -338,15 +373,23 @@ function Dashboard({ session, onLogout }) {
       </header>
 
       <section className="summary-strip">
-        <div>
+        <div className="metric-card primary-metric">
+          <BarChart3 size={20} />
           <span>Total Matches</span>
           <strong>{total.toLocaleString("en-IN")}</strong>
         </div>
-        <div>
+        <div className="metric-card">
+          <SlidersHorizontal size={20} />
           <span>Active Filters</span>
           <strong>{activeFilterCount}</strong>
         </div>
-        <div>
+        <div className="metric-card">
+          <CalendarDays size={20} />
+          <span>Sort Order</span>
+          <strong>{sortDir === "asc" ? "Oldest" : "Newest"}</strong>
+        </div>
+        <div className="metric-card page-size-card">
+          <Layers3 size={20} />
           <span>Page Size</span>
           <select value={pageSize} onChange={(event) => setPageSize(Number(event.target.value))}>
             <option value={25}>25</option>
@@ -360,7 +403,12 @@ function Dashboard({ session, onLogout }) {
       <section className="workspace">
         <aside className="filters-panel">
           <div className="panel-title">
-            <h2>Filters</h2>
+            <div className="section-heading">
+              <div className="section-icon">
+                <Filter size={17} />
+              </div>
+              <h2>Filters</h2>
+            </div>
             <button type="button" className="text-button" onClick={() => setFilters(defaultFilters)}>
               Clear
             </button>
@@ -419,8 +467,14 @@ function Dashboard({ session, onLogout }) {
         <section className="content-panel">
           <UploadPanel token={token} onImported={() => loadRows(1)} />
           <div className="table-toolbar">
-            <div>
-              <h2>Filtered Leads</h2>
+            <div className="section-heading">
+              <div className="section-icon">
+                <Database size={18} />
+              </div>
+              <div>
+                <h2>Filtered Leads</h2>
+                <p>{loading ? "Loading records..." : `${rows.length.toLocaleString("en-IN")} rows visible`}</p>
+              </div>
               {error && <span className="error-inline">{error}</span>}
             </div>
             <button type="button" className="secondary-button" onClick={() => loadRows(page)} disabled={loading}>
