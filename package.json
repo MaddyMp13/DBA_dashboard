@@ -9,6 +9,7 @@
     "server": "nodemon server/index.js",
     "client": "vite --host 127.0.0.1",
     "build": "vite build",
+    "migrate": "node scripts/ensure-schema.js",
     "start": "node server/index.js"
   },
   "keywords": [],

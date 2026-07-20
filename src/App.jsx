@@ -19,6 +19,7 @@ import {
 import "./styles.css";
 
 const API_BASE = "http://127.0.0.1:4000/api";
+const SESSION_STORAGE_KEY = "lead-dashboard-session";
 
 const defaultFilters = {
   search: "",
@@ -51,6 +52,10 @@ function authHeaders(token) {
   return { Authorization: `Bearer ${token}` };
 }
 
+function isAuthError(error) {
+  return error?.status === 401 || error?.message === "Invalid or expired session.";
+}
+
 async function apiJson(path, token, options = {}) {
   const response = await fetch(`${API_BASE}${path}`, {
     ...options,
@@ -61,7 +66,11 @@ async function apiJson(path, token, options = {}) {
     },
   });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || "Request failed.");
+  if (!response.ok) {
+    const error = new Error(data.error || "Request failed.");
+    error.status = response.status;
+    throw error;
+  }
   return data;
 }
 
@@ -199,7 +208,7 @@ function MultiValueFilter({ column, label, token, values, onChange }) {
   );
 }
 
-function UploadPanel({ token, onImported }) {
+function UploadPanel({ token, onImported, onSessionExpired }) {
   const [file, setFile] = useState(null);
   const [summary, setSummary] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -217,11 +226,20 @@ function UploadPanel({ token, onImported }) {
         headers: authHeaders(token),
         body: form,
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Upload failed.");
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const error = new Error(data.error || "Upload failed.");
+        error.status = response.status;
+        throw error;
+      }
       setSummary(data);
       onImported();
     } catch (err) {
+      if (isAuthError(err)) {
+        onSessionExpired();
+        return;
+      }
+
       setSummary({ errors: [err.message], totalRows: 0, insertedRows: 0, duplicateRows: 0, failedRows: 0 });
     } finally {
       setLoading(false);
@@ -299,6 +317,11 @@ function Dashboard({ session, onLogout }) {
       setTotal(data.total);
       setPage(data.page);
     } catch (err) {
+      if (isAuthError(err)) {
+        onLogout();
+        return;
+      }
+
       setError(err.message);
     } finally {
       setLoading(false);
@@ -306,7 +329,14 @@ function Dashboard({ session, onLogout }) {
   }
 
   useEffect(() => {
-    loadMeta().catch((err) => setError(err.message));
+    loadMeta().catch((err) => {
+      if (isAuthError(err)) {
+        onLogout();
+        return;
+      }
+
+      setError(err.message);
+    });
   }, []);
 
   useEffect(() => {
@@ -318,22 +348,33 @@ function Dashboard({ session, onLogout }) {
   }
 
   async function exportCsv() {
-    const response = await fetch(`${API_BASE}/leads/export`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...authHeaders(token) },
-      body: JSON.stringify({ filters, sortBy, sortDir }),
-    });
-    if (!response.ok) {
-      setError("Export failed.");
-      return;
+    try {
+      const response = await fetch(`${API_BASE}/leads/export`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...authHeaders(token) },
+        body: JSON.stringify({ filters, sortBy, sortDir }),
+      });
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        const error = new Error(data.error || "Export failed.");
+        error.status = response.status;
+        throw error;
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `filtered-leads-${Date.now()}.csv`;
+      anchor.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      if (isAuthError(err)) {
+        onLogout();
+        return;
+      }
+
+      setError(err.message);
     }
-    const blob = await response.blob();
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = `filtered-leads-${Date.now()}.csv`;
-    anchor.click();
-    URL.revokeObjectURL(url);
   }
 
   function toggleSort(column) {
@@ -465,7 +506,7 @@ function Dashboard({ session, onLogout }) {
         </aside>
 
         <section className="content-panel">
-          <UploadPanel token={token} onImported={() => loadRows(1)} />
+          <UploadPanel token={token} onImported={() => loadRows(1)} onSessionExpired={onLogout} />
           <div className="table-toolbar">
             <div className="section-heading">
               <div className="section-icon">
@@ -533,17 +574,24 @@ function Dashboard({ session, onLogout }) {
 
 function App() {
   const [session, setSession] = useState(() => {
-    const saved = localStorage.getItem("lead-dashboard-session");
-    return saved ? JSON.parse(saved) : null;
+    const saved = localStorage.getItem(SESSION_STORAGE_KEY);
+    if (!saved) return null;
+
+    try {
+      return JSON.parse(saved);
+    } catch {
+      localStorage.removeItem(SESSION_STORAGE_KEY);
+      return null;
+    }
   });
 
   function handleLogin(data) {
-    localStorage.setItem("lead-dashboard-session", JSON.stringify(data));
+    localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(data));
     setSession(data);
   }
 
   function handleLogout() {
-    localStorage.removeItem("lead-dashboard-session");
+    localStorage.removeItem(SESSION_STORAGE_KEY);
     setSession(null);
   }
 

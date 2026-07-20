@@ -5,7 +5,7 @@ import cors from "cors";
 import multer from "multer";
 import { config } from "./config.js";
 import { login, requireAuth } from "./auth.js";
-import { pool } from "./db.js";
+import { ensureSchema, pool } from "./db.js";
 import { columnLabels, filterColumns, leadColumns } from "./columns.js";
 import { buildSort, buildWhere } from "./queryBuilder.js";
 import { importExcel } from "./importer.js";
@@ -19,7 +19,20 @@ const upload = multer({
   limits: { fileSize: 100 * 1024 * 1024 },
 });
 
-app.use(cors({ origin: config.clientOrigin, credentials: true }));
+const localDevOriginPattern = /^http:\/\/(127\.0\.0\.1|localhost):\d+$/;
+const allowedOrigins = new Set([config.clientOrigin].filter(Boolean));
+
+app.use(cors({
+  origin(origin, callback) {
+    if (!origin || allowedOrigins.has(origin) || localDevOriginPattern.test(origin)) {
+      callback(null, true);
+      return;
+    }
+
+    callback(new Error(`Origin ${origin} is not allowed by CORS.`));
+  },
+  credentials: true,
+}));
 app.use(express.json({ limit: "1mb" }));
 
 app.get("/api/health", async (_req, res) => {
@@ -129,8 +142,14 @@ app.use((err, _req, res, _next) => {
     return res.status(500).json({ error: "MySQL is not running or DB_HOST/DB_PORT is incorrect." });
   }
 
+  if (err?.code?.startsWith?.("ER_")) {
+    return res.status(500).json({ error: `MySQL error: ${err.sqlMessage || err.message}` });
+  }
+
   return res.status(500).json({ error: "Server error. Check the API terminal logs." });
 });
+
+await ensureSchema();
 
 app.listen(config.port, () => {
   console.log(`Lead dashboard API running on http://127.0.0.1:${config.port}`);
