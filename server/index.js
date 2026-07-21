@@ -13,6 +13,7 @@ import { importExcel } from "./importer.js";
 const app = express();
 const uploadDir = path.resolve("uploads");
 fs.mkdirSync(uploadDir, { recursive: true });
+const statsColumns = ["campaign_name", "job_level", "job_function", "qa_status", "primary_reason"];
 
 const upload = multer({
   dest: uploadDir,
@@ -62,11 +63,39 @@ app.post("/api/leads/search", requireAuth, async (req, res) => {
   res.json({ rows, total: countRows[0].total, page: Number(page), pageSize: limit });
 });
 
+app.post("/api/leads/stats", requireAuth, async (req, res) => {
+  const { filters = {} } = req.body || {};
+  const where = buildWhere(filters);
+  const [[countRow]] = await pool.query(`SELECT COUNT(*) AS total FROM leads ${where.sql}`, where.values);
+  const stats = {};
+
+  for (const column of statsColumns) {
+    const columnName = `\`${column}\``;
+    const filterSql = where.sql
+      ? `${where.sql} AND ${columnName} IS NOT NULL AND ${columnName} <> ''`
+      : `WHERE ${columnName} IS NOT NULL AND ${columnName} <> ''`;
+
+    const [rows] = await pool.query(
+      `SELECT ${columnName} AS value, COUNT(*) AS count
+       FROM leads
+       ${filterSql}
+       GROUP BY ${columnName}
+       ORDER BY count DESC, ${columnName} ASC
+       LIMIT 10`,
+      where.values
+    );
+    stats[column] = rows;
+  }
+
+  res.json({ total: countRow.total, stats });
+});
+
 app.get("/api/leads/options/:column", requireAuth, async (req, res) => {
   const column = req.params.column;
   if (!filterColumns.includes(column)) return res.status(400).json({ error: "Unsupported filter column." });
 
   const search = String(req.query.search || "").trim();
+  const limit = Math.min(Math.max(Number(req.query.limit) || 75, 1), 1000);
   const values = [];
   let where = `${column} IS NOT NULL AND ${column} <> ''`;
   if (search) {
@@ -80,8 +109,8 @@ app.get("/api/leads/options/:column", requireAuth, async (req, res) => {
      WHERE ${where}
      GROUP BY ${column}
      ORDER BY count DESC, ${column} ASC
-     LIMIT 75`,
-    values
+     LIMIT ?`,
+    [...values, limit]
   );
 
   res.json({ options: rows });

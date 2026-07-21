@@ -45,6 +45,11 @@ const columnMaxLengths = {
   source_file_name: 255,
 };
 
+const leadColumnSelect = leadColumns.map((column) => `\`${column}\``).join(",");
+const businessEmailIndex = leadColumns.indexOf("business_email");
+const phoneNumberIndex = leadColumns.indexOf("phone_number");
+const contentColumns = leadColumns.filter((column) => column !== "source_file_name");
+
 function normalizeHeader(header) {
   const text = String(header || "").trim();
   if (aliases.has(text)) return aliases.get(text);
@@ -127,6 +132,123 @@ function getSheetRows(parsedWorkbook) {
   return [];
 }
 
+function cellSignatureValue(value) {
+  if (value === undefined || value === null) return null;
+  return String(value);
+}
+
+function signatureFromArray(row, columns) {
+  return JSON.stringify(columns.map((column) => cellSignatureValue(row[leadColumns.indexOf(column)])));
+}
+
+function signatureFromRecord(row, columns) {
+  return JSON.stringify(columns.map((column) => cellSignatureValue(row[column])));
+}
+
+function countSignatures(rows, columns, getSignature) {
+  const counts = new Map();
+  for (const row of rows) {
+    const signature = getSignature(row, columns);
+    counts.set(signature, (counts.get(signature) || 0) + 1);
+  }
+  return counts;
+}
+
+function hasMatchingSignatureCounts(uploadedRows, existingRows, columns) {
+  if (uploadedRows.length !== existingRows.length) return false;
+
+  const uploadedCounts = countSignatures(uploadedRows, columns, signatureFromArray);
+  const existingCounts = countSignatures(existingRows, columns, signatureFromRecord);
+
+  for (const [signature, count] of uploadedCounts) {
+    if (existingCounts.get(signature) !== count) return false;
+  }
+
+  return true;
+}
+
+function chunkItems(items, size) {
+  const chunks = [];
+  for (let index = 0; index < items.length; index += size) {
+    chunks.push(items.slice(index, index + size));
+  }
+  return chunks;
+}
+
+async function findRowsByIdentifiers(values) {
+  const existingRowsById = new Map();
+  const identifierRows = values
+    .map((row) => ({
+      business_email: row[businessEmailIndex],
+      phone_number: row[phoneNumberIndex],
+    }))
+    .filter((row) => row.business_email || row.phone_number);
+
+  for (const chunk of chunkItems(identifierRows, 500)) {
+    const emails = [...new Set(chunk.map((row) => row.business_email).filter(Boolean))];
+    const phones = [...new Set(chunk.map((row) => row.phone_number).filter(Boolean))];
+    const clauses = [];
+    const params = [];
+
+    if (emails.length) {
+      clauses.push(`business_email IN (${emails.map(() => "?").join(",")})`);
+      params.push(...emails);
+    }
+
+    if (phones.length) {
+      clauses.push(`phone_number IN (${phones.map(() => "?").join(",")})`);
+      params.push(...phones);
+    }
+
+    if (!clauses.length) continue;
+
+    const [rows] = await pool.query(`SELECT id, ${leadColumnSelect} FROM leads WHERE ${clauses.join(" OR ")}`, params);
+    for (const row of rows) {
+      existingRowsById.set(row.id, row);
+    }
+  }
+
+  return [...existingRowsById.values()];
+}
+
+async function isAlreadyUploaded(values, fileName) {
+  const [sameFileRows] = await pool.query(`SELECT ${leadColumnSelect} FROM leads WHERE source_file_name = ?`, [fileName]);
+  if (hasMatchingSignatureCounts(values, sameFileRows, leadColumns)) return true;
+
+  const existingRows = await findRowsByIdentifiers(values);
+  if (existingRows.length < values.length) return false;
+
+  const uploadedCounts = countSignatures(values, contentColumns, signatureFromArray);
+  const existingCounts = countSignatures(existingRows, contentColumns, signatureFromRecord);
+
+  for (const [signature, count] of uploadedCounts) {
+    if ((existingCounts.get(signature) || 0) < count) return false;
+  }
+
+  return true;
+}
+
+async function splitExistingAndNewRows(values) {
+  const existingRows = await findRowsByIdentifiers(values);
+  const existingCounts = countSignatures(existingRows, contentColumns, signatureFromRecord);
+  const existing = [];
+  const fresh = [];
+
+  for (const row of values) {
+    const signature = signatureFromArray(row, contentColumns);
+    const matchingExistingCount = existingCounts.get(signature) || 0;
+
+    if (matchingExistingCount > 0) {
+      existing.push(row);
+      existingCounts.set(signature, matchingExistingCount - 1);
+    } else {
+      fresh.push(row);
+    }
+  }
+
+  return { existing, fresh };
+}
+
 export async function importExcel(file) {
   let sheetRows;
   if (file.originalname.toLowerCase().endsWith(".csv")) {
@@ -187,15 +309,48 @@ export async function importExcel(file) {
     return { totalRows: rows.length, insertedRows: 0, duplicateRows: 0, failedRows: rows.length, errors: ["No usable rows found."] };
   }
 
-  const placeholders = values.map(() => `(${leadColumns.map(() => "?").join(",")})`).join(",");
+  if (failed.length === 0 && await isAlreadyUploaded(values, file.originalname)) {
+    return {
+      totalRows: rows.length,
+      insertedRows: 0,
+      duplicateRows: values.length,
+      failedRows: 0,
+      alreadyUploaded: true,
+      message: "This file is already uploaded with the same data.",
+      errors: ["This file is already uploaded with the same data."],
+    };
+  }
+
+  const { existing, fresh } = await splitExistingAndNewRows(values);
+
+  if (fresh.length === 0) {
+    return {
+      totalRows: rows.length,
+      insertedRows: 0,
+      duplicateRows: existing.length,
+      failedRows: failed.length,
+      alreadyUploaded: failed.length === 0,
+      message: "No new rows to import. Existing rows were skipped.",
+      errors: failed.slice(0, 20).map((item) => `Row ${item.row}: ${item.reason}`),
+    };
+  }
+
+  const placeholders = fresh.map(() => `(${leadColumns.map(() => "?").join(",")})`).join(",");
   const sql = `INSERT IGNORE INTO leads (${leadColumns.join(",")}) VALUES ${placeholders}`;
-  const [result] = await pool.query(sql, values.flat());
+  const [result] = await pool.query(sql, fresh.flat());
+  const skippedByMysql = Math.max(fresh.length - result.affectedRows, 0);
+  const duplicateRows = existing.length + skippedByMysql;
+  const message = duplicateRows > 0
+    ? `Inserted ${result.affectedRows} new rows and skipped ${duplicateRows} existing rows.`
+    : `Inserted ${result.affectedRows} new rows.`;
 
   return {
     totalRows: rows.length,
     insertedRows: result.affectedRows,
-    duplicateRows: Math.max(values.length - result.affectedRows - failed.length, 0),
+    duplicateRows,
     failedRows: failed.length,
+    skippedExistingRows: duplicateRows,
+    message,
     errors: failed.slice(0, 20).map((item) => `Row ${item.row}: ${item.reason}`),
   };
 }

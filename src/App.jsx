@@ -4,6 +4,7 @@ import {
   ArrowDownUp,
   BarChart3,
   CalendarDays,
+  ChevronDown,
   Database,
   Download,
   Filter,
@@ -25,28 +26,55 @@ const defaultFilters = {
   search: "",
   dateFrom: "",
   dateTo: "",
-  auditedDateFrom: "",
-  auditedDateTo: "",
 };
 
 const visibleColumns = [
   "date",
   "campaign_name",
   "agent_name",
+  "calling_agent_name",
+  "comment",
   "dispo",
+  "notes",
+  "email_status",
+  "tenure",
   "first_name",
   "last_name",
   "business_email",
+  "prospect_linkedin_link",
   "job_title",
+  "job_level",
+  "job_function",
   "company_name",
+  "company_website",
+  "sub_industry",
   "industry",
+  "company_size",
+  "see_all_company_size",
+  "industry_link",
+  "address",
   "city",
   "state",
+  "zip_code",
+  "address_link",
   "country",
   "phone_number",
+  "phone_number_link",
+  "revenue",
+  "revenue_link",
+  "sic_code",
+  "naics_code",
+  "sic_naics_code_link",
+  "audited_date",
+  "qa_name",
   "qa_status",
+  "primary_reason",
+  "description",
+  "bounce_email_status",
   "source_file_name",
 ];
+
+const statsColumns = ["campaign_name", "job_level", "job_function", "qa_status", "primary_reason"];
 
 function authHeaders(token) {
   return { Authorization: `Bearer ${token}` };
@@ -208,6 +236,207 @@ function MultiValueFilter({ column, label, token, values, onChange }) {
   );
 }
 
+function CampaignFilter({ token, values, onChange }) {
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState("");
+  const [options, setOptions] = useState([]);
+
+  useEffect(() => {
+    if (!token) return;
+    const handle = setTimeout(async () => {
+      try {
+        const params = new URLSearchParams({ limit: "1000" });
+        if (text) params.set("search", text);
+        const data = await apiJson(`/leads/options/campaign_name?${params}`, token);
+        setOptions(data.options || []);
+      } catch {
+        setOptions([]);
+      }
+    }, 200);
+    return () => clearTimeout(handle);
+  }, [text, token]);
+
+  const optionValues = options.map((option) => String(option.value || "").trim()).filter(Boolean);
+  const selectedVisibleCount = optionValues.filter((value) => values.includes(value)).length;
+  const allVisibleSelected = optionValues.length > 0 && selectedVisibleCount === optionValues.length;
+  const previewValues = values.slice(0, 3);
+
+  function toggleValue(value, checked) {
+    if (checked) {
+      onChange(values.includes(value) ? values : [...values, value]);
+      return;
+    }
+
+    onChange(values.filter((item) => item !== value));
+  }
+
+  function toggleVisible(checked) {
+    if (checked) {
+      onChange([...new Set([...values, ...optionValues])]);
+      return;
+    }
+
+    onChange(values.filter((item) => !optionValues.includes(item)));
+  }
+
+  return (
+    <div className="filter-block campaign-filter">
+      <label>campaign_name</label>
+      <button type="button" className="filter-dropdown-button" onClick={() => setOpen((current) => !current)}>
+        <span>{values.length ? `${values.length} selected` : "Select campaigns"}</span>
+        <ChevronDown size={16} />
+      </button>
+
+      {open && (
+        <div className="checkbox-menu">
+          <div className="search-box compact-search">
+            <Search size={15} />
+            <input value={text} onChange={(event) => setText(event.target.value)} placeholder="Search campaigns" />
+          </div>
+
+          <label className="checkbox-row select-all-row">
+            <input type="checkbox" checked={allVisibleSelected} onChange={(event) => toggleVisible(event.target.checked)} />
+            <span>Select all visible</span>
+            <small>{optionValues.length}</small>
+          </label>
+
+          <div className="checkbox-options">
+            {options.map((option) => {
+              const value = String(option.value || "").trim();
+              if (!value) return null;
+
+              return (
+                <label className="checkbox-row" key={value} title={value}>
+                  <input
+                    type="checkbox"
+                    checked={values.includes(value)}
+                    onChange={(event) => toggleValue(value, event.target.checked)}
+                  />
+                  <span>{value}</span>
+                  <small>{option.count}</small>
+                </label>
+              );
+            })}
+            {options.length === 0 && <div className="empty-options">No campaigns found</div>}
+          </div>
+        </div>
+      )}
+
+      {values.length > 0 && (
+        <div className="chips">
+          {previewValues.map((value) => (
+            <button type="button" className="chip" key={value} onClick={() => toggleValue(value, false)}>
+              {value}
+              <X size={13} />
+            </button>
+          ))}
+          {values.length > previewValues.length && <span className="chip passive-chip">+{values.length - previewValues.length} more</span>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function StatsBoards({ labels, data, loading }) {
+  const total = Number(data.total || 0);
+  const [activeColumn, setActiveColumn] = useState(statsColumns[0]);
+  const [open, setOpen] = useState(true);
+  const activeRows = data.stats?.[activeColumn] || [];
+  const activeMaxCount = Math.max(...activeRows.map((row) => Number(row.count || 0)), 1);
+  const activeLabel = labels[activeColumn] || activeColumn;
+
+  return (
+    <section className="stats-section">
+      <div className="stats-panel">
+        <div className="stats-topline">
+          <div className="section-heading">
+            <div className="section-icon">
+              <BarChart3 size={18} />
+            </div>
+            <div>
+              <h2>Statistics</h2>
+              <p>{loading ? "Loading counts..." : `${total.toLocaleString("en-IN")} matching leads`}</p>
+            </div>
+          </div>
+          <button type="button" className="stats-toggle-button" onClick={() => setOpen((current) => !current)}>
+            <span>{open ? "Hide details" : "Show details"}</span>
+            <ChevronDown size={16} className={open ? "chevron-open" : ""} />
+          </button>
+        </div>
+
+        <div className="stat-circle-row">
+          {statsColumns.map((column) => {
+            const rows = data.stats?.[column] || [];
+            const topRow = rows[0];
+            const topCount = Number(topRow?.count || 0);
+            const progress = total > 0 ? Math.min((topCount / total) * 360, 360) : 0;
+            const isActive = activeColumn === column;
+
+            return (
+              <button
+                type="button"
+                className={`stat-circle-option${isActive ? " is-active" : ""}`}
+                key={column}
+                onClick={() => {
+                  setActiveColumn(column);
+                  setOpen(true);
+                }}
+                style={{ "--stat-progress": `${progress}deg` }}
+                title={labels[column] || column}
+              >
+                <span className="stat-circle-ring">
+                  <span className="stat-circle-core">
+                    <strong>{topCount.toLocaleString("en-IN")}</strong>
+                    <small>{rows.length} values</small>
+                  </span>
+                </span>
+                <span className="stat-circle-label">{labels[column] || column}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {open && (
+          <div className="stats-dropdown">
+            <div className="stats-dropdown-header">
+              <div>
+                <span>{activeLabel}</span>
+                <strong>{total.toLocaleString("en-IN")} total matching leads</strong>
+              </div>
+              {activeRows[0] && (
+                <p>
+                  Top value: <strong>{activeRows[0].value || "-"}</strong>
+                </p>
+              )}
+            </div>
+
+            <div className="stats-breakdown">
+              {activeRows.map((row) => {
+                const count = Number(row.count || 0);
+                const width = `${Math.max((count / activeMaxCount) * 100, 4)}%`;
+                const share = total ? Math.round((count / total) * 100) : 0;
+
+                return (
+                  <div className="stat-row" key={`${activeColumn}-${row.value || "blank"}`} title={String(row.value || "-")}>
+                    <div className="stat-row-main">
+                      <span>{row.value || "-"}</span>
+                      <strong>{count.toLocaleString("en-IN")} ({share}%)</strong>
+                    </div>
+                    <div className="stat-bar-track">
+                      <div className="stat-bar-fill" style={{ width }} />
+                    </div>
+                  </div>
+                );
+              })}
+              {!loading && activeRows.length === 0 && <div className="empty-options">No data found</div>}
+            </div>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
 function UploadPanel({ token, onImported, onSessionExpired }) {
   const [file, setFile] = useState(null);
   const [summary, setSummary] = useState(null);
@@ -232,8 +461,11 @@ function UploadPanel({ token, onImported, onSessionExpired }) {
         error.status = response.status;
         throw error;
       }
+      if (data.alreadyUploaded) {
+        window.alert(data.message || "This file is already uploaded with the same data.");
+      }
       setSummary(data);
-      onImported();
+      if (!data.alreadyUploaded) onImported();
     } catch (err) {
       if (isAuthError(err)) {
         onSessionExpired();
@@ -270,7 +502,8 @@ function UploadPanel({ token, onImported, onSessionExpired }) {
           <span>Inserted: {summary.insertedRows}</span>
           <span>Duplicates: {summary.duplicateRows}</span>
           <span>Failed: {summary.failedRows}</span>
-          {summary.errors?.length > 0 && <strong>{summary.errors[0]}</strong>}
+          {summary.message && <strong>{summary.message}</strong>}
+          {!summary.message && summary.errors?.length > 0 && <strong>{summary.errors[0]}</strong>}
         </div>
       )}
     </section>
@@ -283,11 +516,13 @@ function Dashboard({ session, onLogout }) {
   const [filters, setFilters] = useState(defaultFilters);
   const [rows, setRows] = useState([]);
   const [total, setTotal] = useState(0);
+  const [statsData, setStatsData] = useState({ total: 0, stats: {} });
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(50);
   const [sortBy, setSortBy] = useState("date");
   const [sortDir, setSortDir] = useState("desc");
   const [loading, setLoading] = useState(false);
+  const [statsLoading, setStatsLoading] = useState(false);
   const [error, setError] = useState("");
 
   const totalPages = Math.max(Math.ceil(total / pageSize), 1);
@@ -328,6 +563,26 @@ function Dashboard({ session, onLogout }) {
     }
   }
 
+  async function loadStats() {
+    setStatsLoading(true);
+    try {
+      const data = await apiJson("/leads/stats", token, {
+        method: "POST",
+        body: JSON.stringify({ filters }),
+      });
+      setStatsData(data);
+    } catch (err) {
+      if (isAuthError(err)) {
+        onLogout();
+        return;
+      }
+
+      setError(err.message);
+    } finally {
+      setStatsLoading(false);
+    }
+  }
+
   useEffect(() => {
     loadMeta().catch((err) => {
       if (isAuthError(err)) {
@@ -341,7 +596,13 @@ function Dashboard({ session, onLogout }) {
 
   useEffect(() => {
     loadRows(1);
+    loadStats();
   }, [filters, pageSize, sortBy, sortDir]);
+
+  function refreshDashboard() {
+    loadRows(1);
+    loadStats();
+  }
 
   function updateFilter(key, value) {
     setFilters((current) => ({ ...current, [key]: value }));
@@ -441,6 +702,8 @@ function Dashboard({ session, onLogout }) {
         </div>
       </section>
 
+      <StatsBoards labels={meta.labels} data={statsData} loading={statsLoading} />
+
       <section className="workspace">
         <aside className="filters-panel">
           <div className="panel-title">
@@ -463,35 +726,18 @@ function Dashboard({ session, onLogout }) {
           </label>
           <div className="date-grid">
             <label>
-              Lead From
+              Date From
               <input type="date" value={filters.dateFrom} onChange={(event) => updateFilter("dateFrom", event.target.value)} />
             </label>
             <label>
-              Lead To
+              Date To
               <input type="date" value={filters.dateTo} onChange={(event) => updateFilter("dateTo", event.target.value)} />
             </label>
           </div>
-          <div className="date-grid">
-            <label>
-              Audit From
-              <input
-                type="date"
-                value={filters.auditedDateFrom}
-                onChange={(event) => updateFilter("auditedDateFrom", event.target.value)}
-              />
-            </label>
-            <label>
-              Audit To
-              <input
-                type="date"
-                value={filters.auditedDateTo}
-                onChange={(event) => updateFilter("auditedDateTo", event.target.value)}
-              />
-            </label>
-          </div>
+          <CampaignFilter token={token} values={filters.campaign_name || []} onChange={(value) => updateFilter("campaign_name", value)} />
           <div className="multi-filters">
             {meta.filterColumns
-              .filter((column) => !["date"].includes(column))
+              .filter((column) => !["date", "campaign_name"].includes(column))
               .map((column) => (
                 <MultiValueFilter
                   key={column}
@@ -506,7 +752,7 @@ function Dashboard({ session, onLogout }) {
         </aside>
 
         <section className="content-panel">
-          <UploadPanel token={token} onImported={() => loadRows(1)} onSessionExpired={onLogout} />
+          <UploadPanel token={token} onImported={refreshDashboard} onSessionExpired={onLogout} />
           <div className="table-toolbar">
             <div className="section-heading">
               <div className="section-icon">

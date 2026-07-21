@@ -1,24 +1,7 @@
 import { filterColumns, leadColumns } from "./columns.js";
 
 const allowedSortColumns = new Set(["id", ...leadColumns, "created_at", "updated_at"]);
-const exactColumns = new Set([
-  "campaign_name",
-  "agent_name",
-  "calling_agent_name",
-  "dispo",
-  "email_status",
-  "job_level",
-  "job_function",
-  "industry",
-  "sub_industry",
-  "city",
-  "state",
-  "country",
-  "qa_name",
-  "qa_status",
-  "bounce_email_status",
-  "source_file_name",
-]);
+const exactColumns = new Set(filterColumns);
 
 export function buildWhere(filters = {}) {
   const clauses = [];
