@@ -14,10 +14,19 @@ const app = express();
 const uploadDir = path.resolve("uploads");
 fs.mkdirSync(uploadDir, { recursive: true });
 const statsColumns = ["campaign_name", "job_level", "job_function", "qa_status", "primary_reason"];
+const maxUploadFileSizeMb = 200;
+const qaQualifiedCondition = `
+  LOWER(TRIM(\`qa_status\`)) LIKE '%qualified%'
+  AND LOWER(TRIM(\`qa_status\`)) NOT LIKE '%not qualified%'
+  AND LOWER(TRIM(\`qa_status\`)) NOT LIKE '%not-qualified%'
+  AND LOWER(TRIM(\`qa_status\`)) NOT LIKE '%not_qualified%'
+  AND LOWER(TRIM(\`qa_status\`)) NOT LIKE '%unqualified%'
+  AND LOWER(TRIM(\`qa_status\`)) NOT LIKE '%disqualified%'
+`;
 
 const upload = multer({
   dest: uploadDir,
-  limits: { fileSize: 100 * 1024 * 1024 },
+  limits: { fileSize: maxUploadFileSizeMb * 1024 * 1024 },
 });
 
 const localDevOriginPattern = /^http:\/\/(127\.0\.0\.1|localhost):\d+$/;
@@ -67,6 +76,10 @@ app.post("/api/leads/stats", requireAuth, async (req, res) => {
   const { filters = {} } = req.body || {};
   const where = buildWhere(filters);
   const [[countRow]] = await pool.query(`SELECT COUNT(*) AS total FROM leads ${where.sql}`, where.values);
+  const qaQualifiedSql = where.sql
+    ? `${where.sql} AND ${qaQualifiedCondition}`
+    : `WHERE ${qaQualifiedCondition}`;
+  const [[qaQualifiedRow]] = await pool.query(`SELECT COUNT(*) AS total FROM leads ${qaQualifiedSql}`, where.values);
   const stats = {};
 
   for (const column of statsColumns) {
@@ -80,14 +93,13 @@ app.post("/api/leads/stats", requireAuth, async (req, res) => {
        FROM leads
        ${filterSql}
        GROUP BY ${columnName}
-       ORDER BY count DESC, ${columnName} ASC
-       LIMIT 10`,
+       ORDER BY count DESC, ${columnName} ASC`,
       where.values
     );
     stats[column] = rows;
   }
 
-  res.json({ total: countRow.total, stats });
+  res.json({ total: countRow.total, qaQualifiedTotal: qaQualifiedRow.total, stats });
 });
 
 app.get("/api/leads/options/:column", requireAuth, async (req, res) => {
@@ -169,6 +181,10 @@ app.use((err, _req, res, _next) => {
 
   if (err?.code === "ECONNREFUSED") {
     return res.status(500).json({ error: "MySQL is not running or DB_HOST/DB_PORT is incorrect." });
+  }
+
+  if (err?.code === "LIMIT_FILE_SIZE") {
+    return res.status(413).json({ error: `File is too large. Upload files up to ${maxUploadFileSizeMb} MB.` });
   }
 
   if (err?.code?.startsWith?.("ER_")) {

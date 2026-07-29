@@ -3,7 +3,6 @@ import { createRoot } from "react-dom/client";
 import {
   ArrowDownUp,
   BarChart3,
-  CalendarDays,
   ChevronDown,
   Database,
   Download,
@@ -75,6 +74,23 @@ const visibleColumns = [
 ];
 
 const statsColumns = ["campaign_name", "job_level", "job_function", "qa_status", "primary_reason"];
+
+function isQaQualifiedValue(value) {
+  const text = String(value || "").trim().toLowerCase().replace(/[_-]+/g, " ");
+  if (!text) return false;
+  if (text.includes("not qualified") || text.includes("unqualified") || text.includes("disqualified")) return false;
+  return text.includes("qualified");
+}
+
+function getQaQualifiedTotal(data) {
+  if (data.qaQualifiedTotal !== undefined && data.qaQualifiedTotal !== null) {
+    return Number(data.qaQualifiedTotal || 0);
+  }
+
+  return (data.stats?.qa_status || []).reduce((sum, row) => {
+    return isQaQualifiedValue(row.value) ? sum + Number(row.count || 0) : sum;
+  }, 0);
+}
 
 function authHeaders(token) {
   return { Authorization: `Bearer ${token}` };
@@ -437,6 +453,44 @@ function StatsBoards({ labels, data, loading }) {
   );
 }
 
+function QaComparisonCard({ data, loading }) {
+  const total = Number(data.total || 0);
+  const qualified = getQaQualifiedTotal(data);
+  const percent = total > 0 ? Math.round((qualified / total) * 100) : 0;
+  const qualifiedHeight = total > 0 ? `${Math.max((qualified / total) * 100, qualified > 0 ? 8 : 4)}%` : "4%";
+
+  return (
+    <div className="metric-card qa-graph-card">
+      <div className="qa-card-title">
+        <BarChart3 size={20} />
+        <span>All vs QA Qualified</span>
+      </div>
+      <div className="qa-compare-content">
+        <div className="qa-bars" aria-label={`${total} all leads compared with ${qualified} QA qualified leads`}>
+          <div className="qa-bar-item">
+            <b>{loading ? "-" : total.toLocaleString("en-IN")}</b>
+            <div className="qa-bar-track">
+              <div className="qa-bar-fill all-leads" style={{ height: total > 0 ? "100%" : "4%" }} />
+            </div>
+            <small>All</small>
+          </div>
+          <div className="qa-bar-item">
+            <b>{loading ? "-" : qualified.toLocaleString("en-IN")}</b>
+            <div className="qa-bar-track">
+              <div className="qa-bar-fill qualified-leads" style={{ height: qualifiedHeight }} />
+            </div>
+            <small>QA</small>
+          </div>
+        </div>
+        <div className="qa-card-copy">
+          <strong>{loading ? "-" : `${percent}%`}</strong>
+          <span>qualified share</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function UploadPanel({ token, onImported, onSessionExpired }) {
   const [file, setFile] = useState(null);
   const [summary, setSummary] = useState(null);
@@ -486,7 +540,7 @@ function UploadPanel({ token, onImported, onSessionExpired }) {
         </div>
         <div>
           <h2>Lead Import</h2>
-          <p>Upload `.xlsx` or `.csv` files directly into MySQL.</p>
+          <p>Upload up to 20,000 leads from `.xlsx` or `.csv` files directly into MySQL.</p>
         </div>
       </div>
       <div className="upload-controls">
@@ -685,11 +739,7 @@ function Dashboard({ session, onLogout }) {
           <span>Active Filters</span>
           <strong>{activeFilterCount}</strong>
         </div>
-        <div className="metric-card">
-          <CalendarDays size={20} />
-          <span>Sort Order</span>
-          <strong>{sortDir === "asc" ? "Oldest" : "Newest"}</strong>
-        </div>
+        <QaComparisonCard data={statsData} loading={statsLoading} />
         <div className="metric-card page-size-card">
           <Layers3 size={20} />
           <span>Page Size</span>

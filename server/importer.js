@@ -49,6 +49,9 @@ const leadColumnSelect = leadColumns.map((column) => `\`${column}\``).join(",");
 const businessEmailIndex = leadColumns.indexOf("business_email");
 const phoneNumberIndex = leadColumns.indexOf("phone_number");
 const contentColumns = leadColumns.filter((column) => column !== "source_file_name");
+const maxImportRows = 20000;
+const insertRowBatchSize = 250;
+const insertBatchByteLimit = 1.5 * 1024 * 1024;
 
 function normalizeHeader(header) {
   const text = String(header || "").trim();
@@ -175,6 +178,51 @@ function chunkItems(items, size) {
   return chunks;
 }
 
+function estimateRowBytes(row) {
+  return row.reduce((total, value) => {
+    if (value === undefined || value === null) return total + 4;
+    return total + Buffer.byteLength(String(value), "utf8") + 8;
+  }, 0);
+}
+
+function chunkRowsForInsert(rows) {
+  const chunks = [];
+  let currentChunk = [];
+  let currentBytes = 0;
+
+  for (const row of rows) {
+    const rowBytes = estimateRowBytes(row);
+    const shouldStartNewChunk =
+      currentChunk.length > 0 &&
+      (currentChunk.length >= insertRowBatchSize || currentBytes + rowBytes > insertBatchByteLimit);
+
+    if (shouldStartNewChunk) {
+      chunks.push(currentChunk);
+      currentChunk = [];
+      currentBytes = 0;
+    }
+
+    currentChunk.push(row);
+    currentBytes += rowBytes;
+  }
+
+  if (currentChunk.length > 0) chunks.push(currentChunk);
+  return chunks;
+}
+
+async function insertRows(rows) {
+  let affectedRows = 0;
+
+  for (const chunk of chunkRowsForInsert(rows)) {
+    const placeholders = chunk.map(() => `(${leadColumns.map(() => "?").join(",")})`).join(",");
+    const sql = `INSERT IGNORE INTO leads (${leadColumnSelect}) VALUES ${placeholders}`;
+    const [result] = await pool.query(sql, chunk.flat());
+    affectedRows += result.affectedRows;
+  }
+
+  return { affectedRows };
+}
+
 async function findRowsByIdentifiers(values) {
   const existingRowsById = new Map();
   const identifierRows = values
@@ -271,6 +319,17 @@ export async function importExcel(file) {
     return { totalRows: 0, insertedRows: 0, duplicateRows: 0, failedRows: 0, errors: ["The sheet is empty."] };
   }
 
+  if (rows.length > maxImportRows) {
+    return {
+      totalRows: rows.length,
+      insertedRows: 0,
+      duplicateRows: 0,
+      failedRows: rows.length,
+      message: `Upload has ${rows.length.toLocaleString("en-IN")} rows. Please upload ${maxImportRows.toLocaleString("en-IN")} leads or fewer at a time.`,
+      errors: [`Upload has ${rows.length.toLocaleString("en-IN")} rows. Please upload ${maxImportRows.toLocaleString("en-IN")} leads or fewer at a time.`],
+    };
+  }
+
   const firstRowHeaders = Object.keys(rows[0]).map(normalizeHeader);
   const missingRequired = ["business_email", "phone_number"].filter((column) => !firstRowHeaders.includes(column));
   if (missingRequired.length === 2) {
@@ -335,9 +394,7 @@ export async function importExcel(file) {
     };
   }
 
-  const placeholders = fresh.map(() => `(${leadColumns.map(() => "?").join(",")})`).join(",");
-  const sql = `INSERT IGNORE INTO leads (${leadColumns.join(",")}) VALUES ${placeholders}`;
-  const [result] = await pool.query(sql, fresh.flat());
+  const result = await insertRows(fresh);
   const skippedByMysql = Math.max(fresh.length - result.affectedRows, 0);
   const duplicateRows = existing.length + skippedByMysql;
   const message = duplicateRows > 0
