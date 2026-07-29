@@ -92,6 +92,52 @@ function getQaQualifiedTotal(data) {
   }, 0);
 }
 
+const monthShortNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function buildCalendarMonthlyRows(rows) {
+  const parsedRows = rows
+    .map((row) => {
+      const [year, monthNumber] = String(row.month || "").split("-").map(Number);
+      if (!year || !monthNumber) return null;
+
+      return {
+        month: `${year}-${String(monthNumber).padStart(2, "0")}`,
+        year,
+        monthNumber,
+        label: row.label || `${monthShortNames[monthNumber - 1]} ${year}`,
+        total: Number(row.total || 0),
+        qaQualified: Number(row.qaQualified || 0),
+      };
+    })
+    .filter(Boolean);
+
+  if (parsedRows.length === 0) return [];
+
+  const rowsByMonth = new Map(parsedRows.map((row) => [row.month, row]));
+  const years = [...new Set(parsedRows.map((row) => row.year))].sort((a, b) => a - b);
+
+  return years.flatMap((year) =>
+    monthShortNames.map((monthName, index) => {
+      const monthNumber = index + 1;
+      const month = `${year}-${String(monthNumber).padStart(2, "0")}`;
+      const existing = rowsByMonth.get(month);
+
+      return {
+        month,
+        year,
+        monthNumber,
+        label: existing?.label || `${monthName} ${year}`,
+        total: existing?.total || 0,
+        qaQualified: existing?.qaQualified || 0,
+      };
+    })
+  );
+}
+
+function chartPath(points) {
+  return points.map((point, index) => `${index === 0 ? "M" : "L"} ${point.x.toFixed(2)} ${point.y.toFixed(2)}`).join(" ");
+}
+
 function authHeaders(token) {
   return { Authorization: `Bearer ${token}` };
 }
@@ -453,39 +499,99 @@ function StatsBoards({ labels, data, loading }) {
   );
 }
 
-function QaComparisonCard({ data, loading }) {
+function MonthlyQaChartCard({ data, loading }) {
   const total = Number(data.total || 0);
   const qualified = getQaQualifiedTotal(data);
-  const percent = total > 0 ? Math.round((qualified / total) * 100) : 0;
-  const qualifiedHeight = total > 0 ? `${Math.max((qualified / total) * 100, qualified > 0 ? 8 : 4)}%` : "4%";
+  const rows = buildCalendarMonthlyRows(data.monthlyTrend || []);
+  const width = 560;
+  const height = 220;
+  const padding = { top: 18, right: 28, bottom: 46, left: 62 };
+  const plotWidth = width - padding.left - padding.right;
+  const plotHeight = height - padding.top - padding.bottom;
+  const axisY = padding.top + plotHeight;
+  const maxValue = Math.max(1, ...rows.map((row) => row.qaQualified));
+  const xForIndex = (index) => padding.left + (rows.length <= 1 ? plotWidth / 2 : (index / (rows.length - 1)) * plotWidth);
+  const yForValue = (value) => axisY - (value / maxValue) * plotHeight;
+  const qaPoints = rows.map((row, index) => ({ ...row, x: xForIndex(index), y: yForValue(row.qaQualified) }));
+  const yTicks = [...new Set([0, Math.round(maxValue * 0.25), Math.round(maxValue * 0.5), Math.round(maxValue * 0.75), maxValue])];
+  const years = new Set(rows.map((row) => row.year));
+  const monthLabelFor = (row) => years.size <= 1 ? monthShortNames[row.monthNumber - 1] : `${monthShortNames[row.monthNumber - 1]} '${String(row.year).slice(-2)}`;
 
   return (
-    <div className="metric-card qa-graph-card">
-      <div className="qa-card-title">
-        <BarChart3 size={20} />
-        <span>All vs QA Qualified</span>
+    <div className="metric-card monthly-chart-card">
+      <div className="monthly-chart-header">
+        <div>
+          <span>Monthly QA Qualified Leads</span>
+          <strong>{loading ? "-" : qualified.toLocaleString("en-IN")}</strong>
+        </div>
+        <div className="monthly-chart-meta">
+          <b>{loading ? "-" : total.toLocaleString("en-IN")}</b>
+          <small>Total leads</small>
+        </div>
       </div>
-      <div className="qa-compare-content">
-        <div className="qa-bars" aria-label={`${total} all leads compared with ${qualified} QA qualified leads`}>
-          <div className="qa-bar-item">
-            <b>{loading ? "-" : total.toLocaleString("en-IN")}</b>
-            <div className="qa-bar-track">
-              <div className="qa-bar-fill all-leads" style={{ height: total > 0 ? "100%" : "4%" }} />
-            </div>
-            <small>All</small>
+      <div className="monthly-chart-body">
+        {rows.length > 0 ? (
+          <svg
+            className="monthly-chart-svg"
+            style={{ "--monthly-chart-ratio": `${width} / ${height}` }}
+            viewBox={`0 0 ${width} ${height}`}
+            role="img"
+            aria-label="Monthly QA qualified leads"
+          >
+            <rect className="chart-plot-bg" x={padding.left} y={padding.top} width={plotWidth} height={plotHeight} />
+            {yTicks.map((tick) => {
+              const y = yForValue(tick);
+              return (
+                <g key={tick}>
+                  <line className="chart-grid-line" x1={padding.left} y1={y} x2={width - padding.right} y2={y} />
+                  <text className="chart-y-label" x={padding.left - 10} y={y + 4} textAnchor="end">
+                    {tick.toLocaleString("en-IN")}
+                  </text>
+                </g>
+              );
+            })}
+            {rows.map((row, index) => {
+              const x = xForIndex(index);
+              return <line className="chart-grid-line chart-month-grid-line" key={`grid-${row.month}`} x1={x} y1={padding.top} x2={x} y2={axisY} />;
+            })}
+            <line className="chart-axis-line" x1={padding.left} y1={axisY} x2={width - padding.right} y2={axisY} />
+            <line className="chart-axis-line" x1={padding.left} y1={padding.top} x2={padding.left} y2={axisY} />
+            <text className="chart-axis-title" x={padding.left + plotWidth / 2} y={height - 5} textAnchor="middle">
+              Months
+            </text>
+            <text className="chart-y-title" x={16} y={padding.top + plotHeight / 2} textAnchor="middle" transform={`rotate(-90 16 ${padding.top + plotHeight / 2})`}>
+              QA qualified leads
+            </text>
+            <path className="chart-qa-line" d={chartPath(qaPoints)} />
+            {rows.map((row, index) => {
+              return (
+                <text className="chart-month-label" key={row.month} x={xForIndex(index)} y={height - 22} textAnchor="middle">
+                  {monthLabelFor(row)}
+                </text>
+              );
+            })}
+            {qaPoints.map((point) => (
+              <circle className="chart-qa-point" key={`qa-${point.month}`} cx={point.x} cy={point.y} r="4">
+                <title>{`${point.label}: ${point.qaQualified.toLocaleString("en-IN")} QA qualified leads`}</title>
+              </circle>
+            ))}
+            {qaPoints.map((point) => {
+              if (point.qaQualified === 0) return null;
+              const labelY = point.y < padding.top + 14 ? point.y + 17 : point.y - 7;
+
+              return (
+                <text className="chart-point-label" key={`label-${point.month}`} x={point.x + 7} y={labelY}>
+                  {point.qaQualified.toLocaleString("en-IN")}
+                </text>
+              );
+            })}
+          </svg>
+        ) : (
+          <div className="monthly-chart-empty">
+            <BarChart3 size={20} />
+            <span>No monthly date data</span>
           </div>
-          <div className="qa-bar-item">
-            <b>{loading ? "-" : qualified.toLocaleString("en-IN")}</b>
-            <div className="qa-bar-track">
-              <div className="qa-bar-fill qualified-leads" style={{ height: qualifiedHeight }} />
-            </div>
-            <small>QA</small>
-          </div>
-        </div>
-        <div className="qa-card-copy">
-          <strong>{loading ? "-" : `${percent}%`}</strong>
-          <span>qualified share</span>
-        </div>
+        )}
       </div>
     </div>
   );
@@ -739,7 +845,7 @@ function Dashboard({ session, onLogout }) {
           <span>Active Filters</span>
           <strong>{activeFilterCount}</strong>
         </div>
-        <QaComparisonCard data={statsData} loading={statsLoading} />
+        <MonthlyQaChartCard data={statsData} loading={statsLoading} />
         <div className="metric-card page-size-card">
           <Layers3 size={20} />
           <span>Page Size</span>

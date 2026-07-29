@@ -80,6 +80,21 @@ app.post("/api/leads/stats", requireAuth, async (req, res) => {
     ? `${where.sql} AND ${qaQualifiedCondition}`
     : `WHERE ${qaQualifiedCondition}`;
   const [[qaQualifiedRow]] = await pool.query(`SELECT COUNT(*) AS total FROM leads ${qaQualifiedSql}`, where.values);
+  const monthlySql = where.sql
+    ? `${where.sql} AND \`date\` IS NOT NULL`
+    : "WHERE `date` IS NOT NULL";
+  const [monthlyRows] = await pool.query(
+    `SELECT
+       DATE_FORMAT(\`date\`, '%Y-%m') AS month,
+       DATE_FORMAT(MIN(\`date\`), '%b %Y') AS label,
+       COUNT(*) AS total,
+       SUM(CASE WHEN ${qaQualifiedCondition} THEN 1 ELSE 0 END) AS qaQualified
+     FROM leads
+     ${monthlySql}
+     GROUP BY month
+     ORDER BY month ASC`,
+    where.values
+  );
   const stats = {};
 
   for (const column of statsColumns) {
@@ -99,7 +114,12 @@ app.post("/api/leads/stats", requireAuth, async (req, res) => {
     stats[column] = rows;
   }
 
-  res.json({ total: countRow.total, qaQualifiedTotal: qaQualifiedRow.total, stats });
+  res.json({
+    total: countRow.total,
+    qaQualifiedTotal: qaQualifiedRow.total,
+    monthlyTrend: monthlyRows,
+    stats,
+  });
 });
 
 app.get("/api/leads/options/:column", requireAuth, async (req, res) => {
